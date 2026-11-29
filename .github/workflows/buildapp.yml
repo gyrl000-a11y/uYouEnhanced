@@ -74,6 +74,14 @@ jobs:
       - name: Install Dependencies
         run: brew install ldid dpkg make
 
+      - name: Select newest Xcode
+        # The iOS 27 SDK needs a recent toolchain; use the newest non-beta Xcode on the runner.
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n1)
+          if [[ -n "$XCODE" ]]; then sudo xcode-select -s "$XCODE/Contents/Developer"; fi
+          xcodebuild -version
+
       - name: Set PATH environment variable
         run: echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH 
 
@@ -103,6 +111,18 @@ jobs:
           git sparse-checkout set --no-cone iPhoneOS${{ inputs.sdk_version }}.sdk
           git checkout
           mv *.sdk $THEOS/sdks
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+      - name: Make SDK stubs readable by this linker
+        # iOS 27 SDK .tbd stubs also list "arm64e.x1-ios", which linkers before Xcode 27 reject
+        # ("tapi error: unknown architecture"). It always appears next to arm64e-ios, so it can be dropped.
+        run: |
+          XCODE_MAJOR=$(xcodebuild -version | awk 'NR==1{split($2,v,"."); print v[1]}')
+          if [[ "$XCODE_MAJOR" -lt 27 ]]; then
+            echo "Xcode $XCODE_MAJOR: removing arm64e.x1-ios from SDK stubs"
+            grep -rl --include='*.tbd' 'arm64e\.x1-ios' "$THEOS/sdks" | xargs sed -i '' -e 's/, arm64e\.x1-ios//g' -e 's/arm64e\.x1-ios, //g' || true
+          fi
         env:
           THEOS: ${{ github.workspace }}/theos
 

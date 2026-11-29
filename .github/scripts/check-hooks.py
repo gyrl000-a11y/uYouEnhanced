@@ -12,6 +12,7 @@ a feature stops working on a newer YouTube version.
 Informational only: always exits 0. Writes a Markdown report to $GITHUB_STEP_SUMMARY
 when that variable is set.
 """
+import difflib
 import os
 import re
 import sys
@@ -125,6 +126,15 @@ def source_hooks(paths):
     return hooks
 
 
+CLASS_NAME = re.compile(r"^[A-Z][A-Za-z0-9_]{3,}$")
+
+
+def similar_classes(name, class_names, limit=4):
+    """Likely new names for a renamed class (same 2-letter prefix, similar spelling)."""
+    pool = [c for c in class_names if c[:2] == name[:2] and c != name]
+    return difflib.get_close_matches(name, pool, n=limit, cutoff=0.72)
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -159,8 +169,11 @@ def main():
         out.append(f"### Classes not found ({len(missing_classes)})")
         out.append("These hooks do nothing on this YouTube version (class renamed or removed):")
         out.append("")
+        class_names = [n for n in symbols if CLASS_NAME.match(n)]
         for cls, where in sorted(missing_classes.items()):
-            out.append(f"- `{cls}` — {', '.join(where)}")
+            hints = similar_classes(cls, class_names)
+            hint = f" (similar: {', '.join('`%s`' % h for h in hints)})" if hints else ""
+            out.append(f"- `{cls}` — {', '.join(where)}{hint}")
         out.append("")
     if missing_selectors:
         out.append(f"### Methods not found ({len(missing_selectors)})")

@@ -1060,6 +1060,8 @@ NSString *cacheDescription = [NSString stringWithFormat:@"%@", GetCacheSize()];
 }
 
 // File Manager (Import Settings .txt)
+// %new: YouTube does not implement these delegate methods, so they must be added, not hooked
+%new
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if (urls.count > 0) {
         NSURL *url = urls.firstObject;
@@ -1084,6 +1086,7 @@ NSString *cacheDescription = [NSString stringWithFormat:@"%@", GetCacheSize()];
     }
 }
 
+%new
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     NSLog(@"Document picker was cancelled");
 }
