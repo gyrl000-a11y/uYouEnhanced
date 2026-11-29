@@ -191,7 +191,9 @@ jobs:
           sed -i '' "29s#.*#DISPLAY_NAME = ${{ env.APP_NAME }}#g" Makefile                        # Modify the app name
           sed -i '' "1s#.*#export TARGET = iphone:clang:${{ inputs.sdk_version }}:27.0#g" Makefile # Modify the SDK version (minimum iOS 27.0)
           sed -i '' "2s#.*#export SDK_PATH = \$(THEOS)/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk/#g" Makefile # Keep SDK_PATH in sync with the SDK version
-          make package THEOS_PACKAGE_SCHEME=rootless IPA=Payload/YouTube.app FINALPACKAGE=1
+          # TARGET on the command line overrides the old TARGET each bundled tweak pins in its own Makefile
+          # (e.g. iSponsorBlock: iphone:clang:16.5:13.0, which the iOS 27 SDK's libc++ rejects)
+          make package THEOS_PACKAGE_SCHEME=rootless IPA=Payload/YouTube.app FINALPACKAGE=1 TARGET=iphone:clang:${{ inputs.sdk_version }}:27.0
           echo "package=$(ls -t packages | head -n1)" >>$GITHUB_OUTPUT
           echo -e "==> \033[1mSHASUM256: $(shasum -a 256 packages/*.ipa | cut -f1 -d' ')\033[0m"
           echo -e "==> \033[1mBundle ID: ${{ env.BUNDLE_ID }}\033[0m"
