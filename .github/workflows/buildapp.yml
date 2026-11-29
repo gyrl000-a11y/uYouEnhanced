@@ -129,6 +129,13 @@ jobs:
       - name: Prepare YouTube iPA
         id: prepare_youtube
         run: |
+          # iCloud Drive share links (icloud.com/iclouddrive/<id>) are resolved to a direct download URL first
+          if [[ "$YOUTUBE_URL" =~ icloud\.com/iclouddrive/([A-Za-z0-9_-]+) ]]; then
+            YOUTUBE_URL=$(curl -sS -X POST "https://ckdatabasews.icloud.com/database/1/com.apple.cloudkit/production/public/records/resolve" \
+              -H "Content-Type: application/json" --data "{\"shortGUIDs\":[{\"value\":\"${BASH_REMATCH[1]}\"}]}" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["rootRecord"]["fields"]["fileContent"]["value"]["downloadURL"].replace("${f}", "YouTube.ipa"))')
+            echo ::add-mask::$YOUTUBE_URL
+          fi
           wget "$YOUTUBE_URL" --quiet --no-verbose -O main/YouTube.ipa
           cd ${{ github.workspace }}/main
           mv YouTube.ipa YouTube.zip
@@ -147,6 +154,14 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
           YOUTUBE_URL: ${{ env.URL_YT }}
+
+      - name: Check hooks against this YouTube version
+        # Lists hooked classes/methods that no longer exist in the downloaded YouTube build
+        # (shown in the run summary). Informational only; never fails the build.
+        continue-on-error: true
+        run: |
+          cd ${{ github.workspace }}/main
+          python3 .github/scripts/check-hooks.py Payload/YouTube.app Sources/*.xm Sources/*.x
 
       - name: Fix compiling & Build Package
         id: build_package
