@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
-#import <QuartzCore/QuartzCore.h>
+#import "ColourOptionsController.h"
 
-@interface ColourOptionsController2 : UIColorPickerViewController <UIColorPickerViewControllerDelegate>
+@interface ColourOptionsController2 : ColourOptionsController
 
 @end

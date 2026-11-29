@@ -1,4 +1,4 @@
-#import <UIKit/UIActivityViewController.h>
+#import <UIKit/UIKit.h> // umbrella import: importing UIActivityViewController.h on its own hides its properties with the iOS 27 SDK
 #import <YouTubeHeader/YTUIUtils.h>
 #import <YouTubeHeader/YTCommonUtils.h>
 #import <YouTubeHeader/YTColorPalette.h>

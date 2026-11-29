@@ -1,6 +1,6 @@
 #import "uYouPlus.h"
 
-#define IS_DARK_APPEARANCE_ENABLED ([[NSUserDefaults standardUserDefaults] integerForKey:@"page_style"] == 1)
+#define IS_DARK_APPEARANCE_ENABLED (uYouPlusPrefInteger(@"page_style") == 1)
 #define IS_OLD_DARK_THEME_SELECTED (APP_THEME_IDX == 1)
 #define IS_OLED_DARK_THEME_SELECTED (APP_THEME_IDX == 2)
 #define IS_CUSTOM_DARK_THEME_SELECTED (APP_THEME_IDX == 3)
@@ -183,12 +183,8 @@ UIColor* raisedColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.035 alpha:
 
 %hook UIApplication
 - (void)applicationDidFinishLaunching:(UIApplication *)application {
-    if (@available(iOS 14.0, *)) {
-        NSArray<UIWindow *> *windows = application.windows;
-        if (windows.count > 0) {
-            windows[0].backgroundColor = [UIColor blackColor];
-        }
-    }
+    UIWindow *window = application.windows.firstObject;
+    window.backgroundColor = [UIColor blackColor];
     %orig;
 }
 %end
@@ -481,12 +477,8 @@ UIColor *customHexColor;
 
 %hook UIApplication
 - (void)applicationDidFinishLaunching:(UIApplication *)application {
-    if (@available(iOS 14.0, *)) {
-        NSArray<UIWindow *> *windows = application.windows;
-        if (windows.count > 0) {
-            windows[0].backgroundColor = customHexColor;
-        }
-    }
+    UIWindow *window = application.windows.firstObject;
+    window.backgroundColor = customHexColor;
     %orig;
 }
 %end

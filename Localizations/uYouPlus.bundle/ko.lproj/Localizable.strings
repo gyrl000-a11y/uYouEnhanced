@@ -249,6 +249,8 @@
 "UI_INTERFACE_OPTIONS" = "UI 선택사항";
 
 "HIDE_HOME_TAB" = "홈 탭 숨기기";
+"LIQUID_GLASS_UI" = "리퀴드 글래스 UI";
+"LIQUID_GLASS_UI_DESC" = "탭바와 동영상 플레이어 버튼에 iOS 26 이상의 리퀴드 글래스 재질을 적용합니다. 앱을 다시 시작해야 합니다.";
 "LOW_CONTRAST_MODE" = "콘트래스트 낮춤 모드";
 "LOW_CONTRAST_MODE_DESC" = "텍스트와 버튼에 사용된 색상의 콘트래스트를 낮추어 2020년 이전 YouTube 앱과 비슷하게 합니다.";
 "LOW_CONTRAST_MODE_SELECTOR" = "콘트래스트 모드 선택";

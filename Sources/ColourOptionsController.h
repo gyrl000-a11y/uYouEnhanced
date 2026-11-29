@@ -3,4 +3,8 @@
 
 @interface ColourOptionsController : UIColorPickerViewController <UIColorPickerViewControllerDelegate>
 
+// Overridden by subclasses to store a different colour.
+- (NSString *)colourDefaultsKey;
+- (NSString *)colourTitle;
+
 @end

@@ -1,10 +1,12 @@
 #import "AppIconOptionsController.h"
+#import "uYouPlusLiquidGlass.h"
 #import <notify.h>
 
 static NSString *const kPrefDomain = @"com.arichornlover.uYouEnhanced";
 static NSString *const kPrefEnableIconOverride = @"appIconCustomization_enabled";
 static NSString *const kPrefIconName = @"customAppIcon_name";
 static NSString *const kPrefNotifyName = @"com.arichornlover.uYouEnhanced.prefschanged";
+static NSString *const kSupportIconsPath = @"/Library/Application Support/uYouEnhanced/AppIcons";
 
 static NSString *BundlePath(void) {
     NSString *path = [[NSBundle mainBundle] pathForResource:@"uYouPlus" ofType:@"bundle"];
@@ -12,11 +14,52 @@ static NSString *BundlePath(void) {
     return @"/Library/Application Support/uYouEnhanced";
 }
 
+static NSString *PrefsPath(void) {
+    return [NSString stringWithFormat:@"/var/mobile/Library/Preferences/%@.plist", kPrefDomain];
+}
+
+// Directories searched for icons, in priority order.
+static NSArray<NSString *> *IconSearchDirectories(void) {
+    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithCapacity:2];
+    NSString *bundlePath = [NSBundle bundleWithPath:BundlePath()].bundlePath;
+    if (bundlePath) [dirs addObject:[bundlePath stringByAppendingPathComponent:@"AppIcons"]];
+    [dirs addObject:kSupportIconsPath];
+    return dirs;
+}
+
+// Path of the preview image for iconName (a folder of PNGs or a single PNG), or nil.
+static NSString *PreviewPathForIcon(NSString *iconName) {
+    static NSArray<NSString *> *candidates;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        candidates = @[@"AppIcon60x60@3x.png", @"AppIcon60x60@2x.png", @"Icon@3x.png", @"Icon@2x.png", @"Icon.png"];
+    });
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *base in IconSearchDirectories()) {
+        NSString *dir = [base stringByAppendingPathComponent:iconName];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:dir isDirectory:&isDir] && isDir) {
+            for (NSString *candidate in candidates) {
+                NSString *path = [dir stringByAppendingPathComponent:candidate];
+                if ([fm fileExistsAtPath:path]) return path;
+            }
+            for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if ([file.pathExtension.lowercaseString isEqualToString:@"png"]) return [dir stringByAppendingPathComponent:file];
+            }
+        } else {
+            NSString *png = [base stringByAppendingPathComponent:[iconName stringByAppendingPathExtension:@"png"]];
+            if ([fm fileExistsAtPath:png]) return png;
+        }
+    }
+    return nil;
+}
+
 @interface AppIconOptionsController ()
 
 @property (strong, nonatomic) UITableView *tableView;
 @property (strong, nonatomic) NSArray<NSString *> *appIcons;
 @property (assign, nonatomic) NSInteger selectedIconIndex;
+@property (strong, nonatomic) NSCache<NSString *, UIImage *> *previewCache;
 
 @end
 
@@ -36,233 +79,117 @@ static NSString *BundlePath(void) {
 
     self.title = @"Change App Icon";
     self.selectedIconIndex = -1;
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.previewCache = [[NSCache alloc] init];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
+    self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
-
-    if (@available(iOS 15.0, *)) {
-        self.tableView.sectionHeaderTopPadding = 0;
-    }
-
+    self.tableView.sectionHeaderTopPadding = 0;
+    self.tableView.rowHeight = 80.0;
     [self.view addSubview:self.tableView];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.tableView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
     ]];
 
+    uYouPlusApplyGlassChrome(self, self.tableView);
+
     self.navigationItem.hidesBackButton = YES;
-    if (@available(iOS 14.0, *)) {
-        self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
-    }
+    UIBarButtonItem *backItem = uYouPlusGlassBarButtonItem([UIImage systemImageNamed:@"chevron.backward"], nil, self, @selector(back));
+    self.backButton = (UIButton *)backItem.customView;
+    self.navigationItem.leftBarButtonItem = backItem;
 
-    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.backButton setImage:[UIImage customBackButtonImage] forState:UIControlStateNormal];
-    [self.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
+    self.appIcons = [self discoverIcons];
 
-    UIBarButtonItem *customBackButton = [[UIBarButtonItem alloc] initWithCustomView:self.backButton];
-    self.navigationItem.leftBarButtonItem = customBackButton;
-
-    NSMutableSet<NSString *> *iconNames = [NSMutableSet set];
-    NSFileManager *fm = [NSFileManager defaultManager];
-
-    NSString *bundlePath = BundlePath();
-    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
-
-    if (bundle) {
-        NSString *appIconsDir = [bundle.bundlePath stringByAppendingPathComponent:@"AppIcons"];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:appIconsDir isDirectory:&isDir] && isDir) {
-            NSArray *contents = [fm contentsOfDirectoryAtPath:appIconsDir error:nil] ?: @[];
-            for (NSString *entry in contents) {
-                NSString *full = [appIconsDir stringByAppendingPathComponent:entry];
-                BOOL entryIsDir = NO;
-                if ([fm fileExistsAtPath:full isDirectory:&entryIsDir]) {
-                    if (entryIsDir) {
-                        [iconNames addObject:entry];
-                    } else {
-                        NSString *ext = entry.pathExtension.lowercaseString;
-                        if ([ext isEqualToString:@"png"]) {
-                            NSString *name = [entry stringByDeletingPathExtension];
-                            if (name.length > 0) {
-                                [iconNames addObject:name];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    NSString *supportBase = @"/Library/Application Support/uYouEnhanced/AppIcons";
-    BOOL supportIsDir = NO;
-
-    if ([fm fileExistsAtPath:supportBase isDirectory:&supportIsDir] && supportIsDir) {
-        NSArray *contents = [fm contentsOfDirectoryAtPath:supportBase error:nil] ?: @[];
-        for (NSString *entry in contents) {
-            NSString *full = [supportBase stringByAppendingPathComponent:entry];
-            BOOL isDir = NO;
-            if ([fm fileExistsAtPath:full isDirectory:&isDir]) {
-                if (isDir) {
-                    [iconNames addObject:entry];
-                } else {
-                    NSString *ext = entry.pathExtension.lowercaseString;
-                    if ([ext isEqualToString:@"png"]) {
-                        NSString *name = [entry stringByDeletingPathExtension];
-                        if (name.length > 0) {
-                            [iconNames addObject:name];
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    self.appIcons = [[iconNames allObjects] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-
-    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:@"/var/mobile/Library/Preferences/%@.plist", kPrefDomain]] ?: @{};
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:PrefsPath()] ?: @{};
     NSString *savedIcon = prefs[kPrefIconName];
-
-    if (savedIcon) {
-        NSInteger idx = [self.appIcons indexOfObject:savedIcon];
-        if (idx != NSNotFound) self.selectedIconIndex = idx;
+    if (savedIcon && [prefs[kPrefEnableIconOverride] boolValue]) {
+        NSUInteger idx = [self.appIcons indexOfObject:savedIcon];
+        if (idx != NSNotFound) self.selectedIconIndex = (NSInteger)idx;
     }
 
     if (self.appIcons.count == 0) {
-        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectInset(self.view.bounds, 20, 20)];
-        lbl.text = @"No custom icons found. Place PNGs or icon folders in uYouPlus.bundle/AppIcons/ or /Library/Application Support/uYouEnhanced/AppIcons/";
-        lbl.numberOfLines = 0;
-        lbl.textAlignment = NSTextAlignmentCenter;
-        lbl.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [self.view addSubview:lbl];
+        UIContentUnavailableConfiguration *empty = [UIContentUnavailableConfiguration emptyConfiguration];
+        empty.image = [UIImage systemImageNamed:@"app.dashed"];
+        empty.text = @"No custom icons found";
+        empty.secondaryText = @"Place PNGs or icon folders in uYouPlus.bundle/AppIcons/ or /Library/Application Support/uYouEnhanced/AppIcons/";
+        self.contentUnavailableConfiguration = empty;
     }
+}
+
+- (NSArray<NSString *> *)discoverIcons {
+    NSMutableSet<NSString *> *iconNames = [NSMutableSet set];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *base in IconSearchDirectories()) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:base isDirectory:&isDir] || !isDir) continue;
+        for (NSString *entry in [fm contentsOfDirectoryAtPath:base error:nil]) {
+            BOOL entryIsDir = NO;
+            if (![fm fileExistsAtPath:[base stringByAppendingPathComponent:entry] isDirectory:&entryIsDir]) continue;
+            if (entryIsDir) {
+                [iconNames addObject:entry];
+            } else if ([entry.pathExtension.lowercaseString isEqualToString:@"png"]) {
+                NSString *name = entry.stringByDeletingPathExtension;
+                if (name.length > 0) [iconNames addObject:name];
+            }
+        }
+    }
+    return [iconNames.allObjects sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.appIcons.count + 1;
 }
 
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return 80.0;
-}
-
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellId = @"AppIconCell";
-    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:CellId];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:CellId];
+    static NSString *const CellId = @"AppIconCell";
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:CellId] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:CellId];
+
+    UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
+    content.imageProperties.cornerRadius = 14.0;
+    content.imageProperties.maximumSize = CGSizeMake(60, 60);
+    content.imageProperties.reservedLayoutSize = CGSizeMake(60, 60);
 
     if (indexPath.row == 0) {
-        cell.textLabel.text = @"Reset to default";
-        cell.detailTextLabel.text = @"Restore the original app icon";
-        cell.imageView.image = nil;
+        content.text = @"Reset to default";
+        content.secondaryText = @"Restore the original app icon";
+        content.image = [UIImage systemImageNamed:@"arrow.counterclockwise.circle"];
+        content.imageProperties.tintColor = [UIColor labelColor];
         cell.accessoryType = (self.selectedIconIndex == -1) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-        return cell;
+    } else {
+        NSString *iconName = self.appIcons[indexPath.row - 1];
+        content.text = iconName;
+        content.secondaryText = @"Tap to apply this icon";
+        content.image = [self previewForIcon:iconName];
+        cell.accessoryType = ((indexPath.row - 1) == self.selectedIconIndex) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     }
 
-    NSString *iconName = self.appIcons[indexPath.row - 1];
-    cell.textLabel.text = iconName;
-    cell.detailTextLabel.text = @"Tap to apply this icon";
-
-    UIImage *preview = nil;
-    NSArray<NSString *> *candidates = @[
-        @"AppIcon60x60@3x.png",
-        @"AppIcon60x60@2x.png",
-        @"Icon@3x.png",
-        @"Icon@2x.png",
-        @"Icon.png"
-    ];
-
-    NSString *bundlePath = BundlePath();
-    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
-    NSString *supportBase = @"/Library/Application Support/uYouEnhanced/AppIcons";
-    NSFileManager *fm = [NSFileManager defaultManager];
-
-    BOOL found = NO;
-
-    if (bundle) {
-        NSString *dir = [bundle.bundlePath stringByAppendingPathComponent:[NSString stringWithFormat:@"AppIcons/%@", iconName]];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:dir isDirectory:&isDir] && isDir) {
-            for (NSString *c in candidates) {
-                NSString *imagePath = [dir stringByAppendingPathComponent:c];
-                if ([fm fileExistsAtPath:imagePath]) {
-                    preview = [UIImage imageWithContentsOfFile:imagePath];
-                    found = YES;
-                    break;
-                }
-            }
-            if (!found) {
-                NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
-                for (NSString *file in files) {
-                    NSString *ext = file.pathExtension.lowercaseString;
-                    if ([ext isEqualToString:@"png"]) {
-                        NSString *path = [dir stringByAppendingPathComponent:file];
-                        preview = [UIImage imageWithContentsOfFile:path];
-                        found = YES;
-                        break;
-                    }
-                }
-            }
-        } else {
-            NSString *pngPath = [[bundle.bundlePath stringByAppendingPathComponent:@"AppIcons"] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.png", iconName]];
-            if ([fm fileExistsAtPath:pngPath]) {
-                preview = [UIImage imageWithContentsOfFile:pngPath];
-                found = YES;
-            }
-        }
-    }
-
-    if (!found) {
-        NSString *dir = [supportBase stringByAppendingPathComponent:iconName];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:dir isDirectory:&isDir] && isDir) {
-            for (NSString *c in candidates) {
-                NSString *imagePath = [dir stringByAppendingPathComponent:c];
-                if ([fm fileExistsAtPath:imagePath]) {
-                    preview = [UIImage imageWithContentsOfFile:imagePath];
-                    found = YES;
-                    break;
-                }
-            }
-            if (!found) {
-                NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
-                for (NSString *file in files) {
-                    NSString *ext = file.pathExtension.lowercaseString;
-                    if ([ext isEqualToString:@"png"]) {
-                        NSString *path = [dir stringByAppendingPathComponent:file];
-                        preview = [UIImage imageWithContentsOfFile:path];
-                        found = YES;
-                        break;
-                    }
-                }
-            }
-        } else {
-            NSString *pngPath = [supportBase stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.png", iconName]];
-            if ([fm fileExistsAtPath:pngPath]) {
-                preview = [UIImage imageWithContentsOfFile:pngPath];
-                found = YES;
-            }
-        }
-    }
-
-    cell.imageView.image = preview;
-    cell.imageView.layer.cornerRadius = 12.0;
-    cell.imageView.clipsToBounds = YES;
-    cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
-    cell.accessoryType = ((indexPath.row - 1) == self.selectedIconIndex) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-
+    cell.contentConfiguration = content;
+    cell.backgroundConfiguration = [UIBackgroundConfiguration listCellConfiguration];
     return cell;
+}
+
+// Previews used to be looked up on disk (several stat calls + a directory listing) every time
+// a cell scrolled into view; now each one is loaded once.
+- (UIImage *)previewForIcon:(NSString *)iconName {
+    UIImage *cached = [self.previewCache objectForKey:iconName];
+    if (cached) return cached;
+    NSString *path = PreviewPathForIcon(iconName);
+    UIImage *image = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    image = uYouPlusResizedImage(image, CGSizeMake(60, 60));
+    if (image) [self.previewCache setObject:image forKey:iconName];
+    return image;
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tv deselectRowAtIndexPath:indexPath animated:YES];
 
-    NSString *prefsPath = [NSString stringWithFormat:@"/var/mobile/Library/Preferences/%@.plist", kPrefDomain];
+    NSString *prefsPath = PrefsPath();
     NSMutableDictionary *prefs = [[NSMutableDictionary alloc] initWithContentsOfFile:prefsPath] ?: [NSMutableDictionary dictionary];
 
     if (indexPath.row == 0) {
@@ -275,18 +202,17 @@ static NSString *BundlePath(void) {
         return;
     }
 
-    self.selectedIconIndex = indexPath.row - 1;
-    NSString *iconName = self.appIcons[self.selectedIconIndex];
-
+    NSInteger newIndex = indexPath.row - 1;
+    NSString *iconName = self.appIcons[newIndex];
     prefs[kPrefEnableIconOverride] = @YES;
     prefs[kPrefIconName] = iconName;
 
-    BOOL ok = [prefs writeToFile:prefsPath atomically:YES];
-    if (!ok) {
+    if (![prefs writeToFile:prefsPath atomically:YES]) {
         [self showAlertWithTitle:@"Error" message:@"Failed to save preference"];
         return;
     }
 
+    self.selectedIconIndex = newIndex;
     notify_post([kPrefNotifyName UTF8String]);
     [self.tableView reloadData];
     [self showAlertWithTitle:@"Requested" message:@"Icon change requested."];
@@ -294,8 +220,7 @@ static NSString *BundlePath(void) {
 
 - (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil];
-    [alert addAction:ok];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

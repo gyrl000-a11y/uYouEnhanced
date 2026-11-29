@@ -7,7 +7,7 @@ static UIColor *const kDefaultTextColor = [UIColor whiteColor];
 
 // Utility Functions
 static inline int contrastMode() {
-    return [[NSUserDefaults standardUserDefaults] integerForKey:@"lcm"];
+    return (int)uYouPlusPrefInteger(@"lcm");
 }
 
 static inline BOOL lowContrastMode() {
@@ -198,10 +198,8 @@ static inline BOOL isDarkMode() {
 
 %hook UILabel
 + (void)load {
-    if (@available(iOS 16.0, *)) {
-        [[UILabel appearance] setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [[UILabel appearance] setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    }
+    [[UILabel appearance] setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [[UILabel appearance] setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     if (isDarkMode()) {
         [[UILabel appearance] setTextColor:kDefaultTextColor];
     }

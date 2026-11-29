@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       sdk_version:
-        description: "iOS SDK Version"
-        default: "17.5"
+        description: "iOS SDK Version (27.0 or newer; the build targets iOS 27+)"
+        default: "27.0"
         required: true
         type: string
       uyou_version:
@@ -46,6 +46,11 @@ on:
         default: true
         required: false
         type: boolean
+      liquid_glass:
+        description: "Let system UI use Liquid Glass (removes UIDesignRequiresCompatibility from the app)"
+        default: true
+        required: false
+        type: boolean
   
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,7 +59,7 @@ concurrency:
 jobs:
   build:
     name: Build uYouEnhanced
-    runs-on: macos-14
+    runs-on: macos-26 # Xcode 26+ toolchain is needed to link against the iOS 27 SDK
     permissions:
       contents: write
 
@@ -132,6 +137,12 @@ jobs:
           echo "==> YouTube v$youtube_version downloaded!"
           sed -i '' "17s#.*#YOUTUBE_VERSION = ${youtube_version}#g" Makefile
           echo "youtube_version=${youtube_version}" >> $GITHUB_OUTPUT
+          # iOS 27+ only build
+          plutil -replace MinimumOSVersion -string "27.0" Payload/YouTube.app/Info.plist
+          if [[ "${{ inputs.liquid_glass }}" == "true" ]]; then
+            # An app that opts out keeps the pre-iOS 26 look for system bars, sheets and alerts.
+            plutil -remove UIDesignRequiresCompatibility Payload/YouTube.app/Info.plist 2>/dev/null || true
+          fi
 
         env:
           THEOS: ${{ github.workspace }}/theos
@@ -143,7 +154,8 @@ jobs:
           cd ${{ github.workspace }}/main
           sed -i '' "30s#.*#BUNDLE_ID = ${{ env.BUNDLE_ID }}#g" Makefile                          # Modify the bundle ID
           sed -i '' "29s#.*#DISPLAY_NAME = ${{ env.APP_NAME }}#g" Makefile                        # Modify the app name
-          sed -i '' "1s#.*#export TARGET = iphone:clang:${{ inputs.sdk_version }}:14.0#g" Makefile # Modify the SDK version
+          sed -i '' "1s#.*#export TARGET = iphone:clang:${{ inputs.sdk_version }}:27.0#g" Makefile # Modify the SDK version (minimum iOS 27.0)
+          sed -i '' "2s#.*#export SDK_PATH = \$(THEOS)/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk/#g" Makefile # Keep SDK_PATH in sync with the SDK version
           make package THEOS_PACKAGE_SCHEME=rootless IPA=Payload/YouTube.app FINALPACKAGE=1
           echo "package=$(ls -t packages | head -n1)" >>$GITHUB_OUTPUT
           echo -e "==> \033[1mSHASUM256: $(shasum -a 256 packages/*.ipa | cut -f1 -d' ')\033[0m"

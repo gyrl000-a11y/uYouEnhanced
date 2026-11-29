@@ -254,6 +254,8 @@
 "UI_INTERFACE_OPTIONS" = "UI Interface Options";
 
 "HIDE_HOME_TAB" = "Hide Home Tab";
+"LIQUID_GLASS_UI" = "Liquid Glass UI";
+"LIQUID_GLASS_UI_DESC" = "Uses the iOS 26+ Liquid Glass material for the tab bar and the video player buttons. App restart is required.";
 "LOW_CONTRAST_MODE" = "Low Contrast Mode";
 "LOW_CONTRAST_MODE_DESC" = "This will lower the color contrast on texts and buttons, similar to YouTube's pre-2020 App Interface.";
 "LOW_CONTRAST_MODE_SELECTOR" = "Low Contrast Mode Selector";

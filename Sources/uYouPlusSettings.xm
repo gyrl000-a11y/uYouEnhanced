@@ -26,6 +26,7 @@
         switchOn:IS_ENABLED(key) \
         switchBlock:^BOOL (YTSettingsCell *cell, BOOL enabled) { \
             [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:key]; \
+            uYouPlusPrefsInvalidate(); \
             __VA_ARGS__; \
             return YES; \
         } \
@@ -44,7 +45,9 @@
         accessibilityIdentifier:nil \
         switchOn:IS_ENABLED(key) \
         switchBlock:^BOOL (YTSettingsCell *cell, BOOL enable) { \
-            code \
+            BOOL handled = ^BOOL { code }(); \
+            uYouPlusPrefsInvalidate(); \
+            return handled; \
         } \
         settingItemId:0]]
 
@@ -559,26 +562,14 @@ NSString *cacheDescription = [NSString stringWithFormat:@"%@", GetCacheSize()];
     SECTION_HEADER(LOC(@"UI_INTERFACE_OPTIONS"));
 
     SWITCH2(LOC(@"HIDE_HOME_TAB"), LOC(@"RESTART_REQUIRED"), kHideHomeTab);
+    SWITCH2(LOC(@"LIQUID_GLASS_UI"), LOC(@"LIQUID_GLASS_UI_DESC"), kLiquidGlassUI);
     SWITCH3(
         LOC(@"LOW_CONTRAST_MODE"),
         LOC(@"LOW_CONTRAST_MODE_DESC"),
         kLowContrastMode,
         ({
             if (enable) {
-                if (@available(iOS 16.0, *)) {
-                } else {
-                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Outdated iOS Version" message:@"LowContrastMode is designed for iOS 16 or higher. You are running an older iOS version. Enable anyway?" preferredStyle:UIAlertControllerStyleAlert];
-                    UIAlertAction *okAction = [UIAlertAction actionWithTitle:@"Enable" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-                        [[NSUserDefaults standardUserDefaults] setBool:enable forKey:kLowContrastMode];
-                        [settingsViewController reloadData];
-                        SHOW_RELAUNCH_YT_SNACKBAR;
-                    }];
-                    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-                    [alert addAction:okAction];
-                    [alert addAction:cancelAction];
-                    [settingsViewController presentViewController:alert animated:YES completion:nil];
-                    return NO;
-                }
+                // (The "iOS 16 or higher" warning was removed: this build requires iOS 27.)
                 Class YTVersionUtilsClass = %c(YTVersionUtils);
                 NSString *appVersion = [YTVersionUtilsClass performSelector:@selector(appVersion)];
                 NSComparisonResult result1 = [appVersion compare:@"19.01.1" options:NSNumericSearch];

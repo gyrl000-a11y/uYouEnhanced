@@ -19,24 +19,33 @@ NSBundle *tweakBundle = uYouPlusBundle();
 
 // Notifications Tab appearance
 UIImage *resizeImage(UIImage *image, CGSize newSize) {
-    UIGraphicsBeginImageContextWithOptions(newSize, NO, 0.0);
-    [image drawInRect:CGRectMake(0, 0, newSize.width, newSize.height)];
-    UIImage *resizedImage = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return resizedImage;
+    return uYouPlusResizedImage(image, newSize);
 }
 
-static int getNotificationIconStyle() {
-    return [[NSUserDefaults standardUserDefaults] integerForKey:@"notificationIconStyle"];
+static NSInteger getNotificationIconStyle() {
+    return uYouPlusPrefInteger(@"notificationIconStyle");
 }
 
 // Notifications Tab - @arichornlover & @dayanch96
 %group gShowNotificationsTab
 %hook YTAppPivotBarItemStyle
 - (UIImage *)pivotBarItemIconImageWithIconType:(int)type color:(UIColor *)color useNewIcons:(BOOL)isNew selected:(BOOL)isSelected {
+    // Only the notifications tab is customized; the other tabs used to load, resize and tint
+    // an image from disk on every call just to throw it away.
+    if (type != YT_NOTIFICATIONS) return %orig;
+
+    static NSCache<NSString *, UIImage *> *iconCache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ iconCache = [[NSCache alloc] init]; });
+
+    NSInteger style = getNotificationIconStyle();
+    NSString *cacheKey = [NSString stringWithFormat:@"%ld-%d", (long)style, isSelected];
+    UIImage *cachedImage = [iconCache objectForKey:cacheKey];
+    if (cachedImage) return cachedImage;
+
     NSString *imageName;
     UIColor *iconColor;
-    switch (getNotificationIconStyle()) {
+    switch (style) {
         case 1:  // Bold outline style (2024+)
             imageName = isSelected ? @"notifications_selected" : @"notifications_unselected";
             iconColor = [%c(YTColor) white1];
@@ -60,10 +69,11 @@ static int getNotificationIconStyle() {
     }
     NSString *imagePath = [tweakBundle pathForResource:imageName ofType:@"png" inDirectory:@"UI"];
     UIImage *image = [UIImage imageWithContentsOfFile:imagePath];
-    CGSize newSize = CGSizeMake(24, 24);
-    image = resizeImage(image, newSize);
+    if (!image) return %orig;
+    image = resizeImage(image, CGSizeMake(24, 24));
     image = [%c(QTMIcon) tintImage:image color:iconColor];
-    return type == YT_NOTIFICATIONS ? image : %orig;
+    if (image) [iconCache setObject:image forKey:cacheKey];
+    return image ?: %orig;
 }
 %end
 %hook YTPivotBarView
@@ -154,6 +164,18 @@ static BOOL shouldHideForKey(NSString *key) {
     if (!pref) return NO;
     return IS_ENABLED(pref);
 }
+// Map keys whose toggle is currently on. Empty in the common case, which lets the
+// action bar scan bail out before walking any view hierarchy.
+static NSArray<NSString *> *enabledHideKeys(void) {
+    NSMutableArray<NSString *> *keys = nil;
+    for (NSString *key in HideToggleMap()) {
+        if (shouldHideForKey(key)) {
+            if (!keys) keys = [NSMutableArray array];
+            [keys addObject:key];
+        }
+    }
+    return keys;
+}
 static void safeHideView(id view) {
     if (!view) return;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -171,8 +193,9 @@ static void safeHideView(id view) {
         }
     });
 }
-static BOOL inspectAndHideIfMatch(id view) {
+static BOOL inspectAndHideIfMatch(id view, NSArray<NSString *> *activeKeys) {
     if (!view) return NO;
+    if ([view isKindOfClass:[UIView class]] && ((UIView *)view).hidden) return NO; // already handled
     @try {
         NSString *accId = nil;
         if ([view respondsToSelector:@selector(accessibilityIdentifier)]) {
@@ -193,8 +216,8 @@ static BOOL inspectAndHideIfMatch(id view) {
         NSString *desc = nil;
         @try { desc = [[view description] copy]; } @catch (NSException *e) { desc = nil; }
         if (desc) {
-            for (NSString *key in HideToggleMap().allKeys) {
-                if ([desc containsString:key] && shouldHideForKey(key)) {
+            for (NSString *key in activeKeys) {
+                if ([desc containsString:key]) {
                     safeHideView(view);
                     return YES;
                 }
@@ -205,16 +228,17 @@ static BOOL inspectAndHideIfMatch(id view) {
     }
     return NO;
 }
-static void traverseAndHideViews(UIView *root) {
+static void traverseAndHideViews(UIView *root, NSArray<NSString *> *activeKeys) {
     if (!root) return;
     @try {
-        inspectAndHideIfMatch(root);
+        // A matched view is hidden as a whole, so there is no need to walk its children.
+        if (inspectAndHideIfMatch(root, activeKeys)) return;
         NSArray<UIView *> *subs = nil;
         @try { subs = root.subviews; } @catch (NSException *e) { subs = nil; }
         if (subs && subs.count) {
             for (UIView *sv in subs) {
                 if ([sv isKindOfClass:[UIView class]]) {
-                    traverseAndHideViews(sv);
+                    traverseAndHideViews(sv, activeKeys);
                 }
             }
         }
@@ -222,16 +246,19 @@ static void traverseAndHideViews(UIView *root) {
         NSLog(@"[HidePlayerButtons] traverseAndHideViews exception: %@", ex);
     }
 }
+static BOOL isScrollableActionBar(id collectionView) {
+    if (![collectionView respondsToSelector:@selector(accessibilityIdentifier)]) return NO;
+    NSString *accId = nil;
+    @try { accId = [collectionView accessibilityIdentifier]; } @catch (NSException *e) { accId = nil; }
+    return [accId isEqualToString:@"id.video.scrollable_action_bar"];
+}
 static void hideButtonsInActionBarIfNeeded(id collectionView) {
     if (!collectionView) return;
     @try {
-        // Ensure the collectionView has accessibilityIdentifier and we only operate on the action bar
-        NSString *accId = nil;
-        if ([collectionView respondsToSelector:@selector(accessibilityIdentifier)]) {
-            @try { accId = [collectionView accessibilityIdentifier]; } @catch (NSException *e) { accId = nil; }
-        }
-        if (!accId) return;
-        if (![accId isEqualToString:@"id.video.scrollable_action_bar"]) return;
+        // Only operate on the action bar, and only when at least one hide toggle is on
+        if (!isScrollableActionBar(collectionView)) return;
+        NSArray<NSString *> *activeKeys = enabledHideKeys();
+        if (activeKeys.count == 0) return;
         NSArray *cells = nil;
         if ([collectionView respondsToSelector:@selector(visibleCells)]) {
             @try { cells = [collectionView visibleCells]; } @catch (NSException *e) { cells = nil; }
@@ -242,13 +269,13 @@ static void hideButtonsInActionBarIfNeeded(id collectionView) {
         if (!cells || cells.count == 0) return;
         for (id cell in cells) {
             if ([cell isKindOfClass:[UIView class]]) {
-                traverseAndHideViews((UIView *)cell);
+                traverseAndHideViews((UIView *)cell, activeKeys);
             } else {
                 @try {
                     if ([cell respondsToSelector:@selector(view)]) {
                         id view = [cell performSelector:@selector(view)];
                         if ([view isKindOfClass:[UIView class]]) {
-                            traverseAndHideViews((UIView *)view);
+                            traverseAndHideViews((UIView *)view, activeKeys);
                         }
                     } else if ([cell respondsToSelector:@selector(node)]) {
                         NSString *desc = nil;
@@ -268,29 +295,40 @@ static void hideButtonsInActionBarIfNeeded(id collectionView) {
         NSLog(@"[HidePlayerButtons] hideButtonsInActionBarIfNeeded exception: %@", exception);
     }
 }
-%hook ASCollectionView
-- (id)nodeForItemAtIndexPath:(NSIndexPath *)indexPath {
-    id node = %orig;
-    id weakSelf = (id)self;
+// Schedules at most one pass per collection view per run loop turn. The old code queued a
+// full pass for every single node of every collection view in the app (feeds included).
+static const void *kActionBarHidePendingKey = &kActionBarHidePendingKey;
+static void scheduleActionBarHide(UIView *collectionView) {
+    if (!collectionView) return;
+    if (![NSThread isMainThread]) {
+        __weak UIView *weakView = collectionView;
+        dispatch_async(dispatch_get_main_queue(), ^{ scheduleActionBarHide(weakView); });
+        return;
+    }
+    if (!isScrollableActionBar(collectionView)) return;
+    if (objc_getAssociatedObject(collectionView, kActionBarHidePendingKey)) return;
+    objc_setAssociatedObject(collectionView, kActionBarHidePendingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakCollectionView = collectionView;
     dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *strongCollectionView = weakCollectionView;
+        if (!strongCollectionView) return;
+        objc_setAssociatedObject(strongCollectionView, kActionBarHidePendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         @try {
-            hideButtonsInActionBarIfNeeded(weakSelf);
+            hideButtonsInActionBarIfNeeded(strongCollectionView);
         } @catch (NSException *e) {
             NSLog(@"[HidePlayerButtons] async hide exception: %@", e);
         }
     });
+}
+%hook ASCollectionView
+- (id)nodeForItemAtIndexPath:(NSIndexPath *)indexPath {
+    id node = %orig;
+    scheduleActionBarHide((UIView *)self);
     return node;
 }
 - (void)nodesDidRelayout:(NSArray *)nodes {
     %orig;
-    id weakSelf = (id)self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @try {
-            hideButtonsInActionBarIfNeeded(weakSelf);
-        } @catch (NSException *e) {
-            NSLog(@"[HidePlayerButtons] relayout hide exception: %@", e);
-        }
-    });
+    scheduleActionBarHide((UIView *)self);
 }
 %end
 
@@ -335,6 +373,18 @@ YTMainAppControlsOverlayView *controlsOverlayView;
 %end
 
 # pragma mark - Other hooks
+
+// statusBarOrientation is deprecated; read the orientation from the active window scene instead.
+static UIInterfaceOrientation currentInterfaceOrientation(void) {
+    UIWindowScene *fallback = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        if (scene.activationState == UISceneActivationStateForegroundActive)
+            return ((UIWindowScene *)scene).effectiveGeometry.interfaceOrientation;
+        if (!fallback) fallback = (UIWindowScene *)scene;
+    }
+    return fallback ? fallback.effectiveGeometry.interfaceOrientation : UIInterfaceOrientationPortrait;
+}
 
 // Activate FLEX
 %hook YTAppDelegate
@@ -1451,7 +1501,8 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %group gRedProgressBar
 %hook YTSegmentableInlinePlayerBarView
 - (void)setBufferedProgressBarColor:(id)arg1 {
-     [UIColor colorWithRed:1.00 green:1.00 blue:1.00 alpha:0.50];
+    // Previously built this colour and discarded it (and dropped the call), so the gray buffer never applied.
+    %orig([UIColor colorWithRed:1.00 green:1.00 blue:1.00 alpha:0.50]);
 }
 %end
 
@@ -1523,7 +1574,7 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %hook YTIElementRenderer
 - (NSData *)elementData {
     // Check if hideShortsCells is enabled
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"hideShortsCells"]) {
+    if (IS_ENABLED(@"hideShortsCells")) {
         NSString *description = [self description];
         
         BOOL hasShorts = ([description containsString:@"shorts_shelf"] || [description containsString:@"shorts_video_cell"] || [description containsString:@"shorts_grid_shelf_footer"] || [description containsString:@"youtube_shorts_24"]);
@@ -1541,12 +1592,16 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %hook _ASDisplayView
 - (void)didMoveToWindow {
     %orig;
-    if ((IS_ENABLED(kHideBuySuperThanks)) && ([self.accessibilityIdentifier isEqualToString:@"id.elements.components.suggested_action"])) { 
-        self.hidden = YES; 
+    // Runs for every Texture view in the app: read the identifier once and bail out early.
+    NSString *identifier = self.accessibilityIdentifier;
+    if (identifier.length == 0 || !self.window) return;
+
+    if ((IS_ENABLED(kHideBuySuperThanks)) && ([identifier isEqualToString:@"id.elements.components.suggested_action"])) {
+        self.hidden = YES;
     }
 
 // Hide Header Links under Channel Profile - @arichornlover
-    if ((IS_ENABLED(kHideChannelHeaderLinks)) && ([self.accessibilityIdentifier isEqualToString:@"eml.channel_header_links"])) {
+    if ((IS_ENABLED(kHideChannelHeaderLinks)) && ([identifier isEqualToString:@"eml.channel_header_links"])) {
         self.hidden = YES;
         self.opaque = YES;
         self.userInteractionEnabled = NO;
@@ -1557,10 +1612,10 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
     }
 
 // Completely Remove the Comment Section under the Video Player - @arichornlover
-    if ((IS_ENABLED(kHideCommentSection)) && ([self.accessibilityIdentifier isEqualToString:@"id.ui.comments_entry_point_teaser"] 
-    || [self.accessibilityIdentifier isEqualToString:@"id.ui.comments_entry_point_simplebox"] 
-    || [self.accessibilityIdentifier isEqualToString:@"id.ui.video_metadata_carousel"] 
-    || [self.accessibilityIdentifier isEqualToString:@"id.ui.carousel_header"])) {
+    if ((IS_ENABLED(kHideCommentSection)) && ([identifier isEqualToString:@"id.ui.comments_entry_point_teaser"]
+    || [identifier isEqualToString:@"id.ui.comments_entry_point_simplebox"]
+    || [identifier isEqualToString:@"id.ui.video_metadata_carousel"]
+    || [identifier isEqualToString:@"id.ui.carousel_header"])) {
         self.hidden = YES;
         self.opaque = YES;
         self.userInteractionEnabled = NO;
@@ -1570,10 +1625,11 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
         [self.superview layoutIfNeeded];
         [self setNeedsLayout];
         [self removeFromSuperview];
+        return;
     }
 
 // Hide the Comment Section Previews under the Video Player - @arichornlover
-    if ((IS_ENABLED(kHidePreviewCommentSection)) && ([self.accessibilityIdentifier isEqualToString:@"id.ui.comments_entry_point_teaser"])) {
+    if ((IS_ENABLED(kHidePreviewCommentSection)) && ([identifier isEqualToString:@"id.ui.comments_entry_point_teaser"])) {
         self.hidden = YES;
         self.opaque = YES;
         self.userInteractionEnabled = NO;
@@ -1613,21 +1669,11 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 // Red Subscribe Button - 17.33.2 and up - @arichornlover
 %hook ELMContainerNode
 - (void)setBackgroundColor:(UIColor *)color {
-    NSString *description = [self description];
-    if ([description containsString:@"eml.compact_subscribe_button"]) {
-        if (IS_ENABLED(@"kRedSubscribeButton")) {
-            color = [UIColor redColor];
-        }
-    }
-    // Hide the Button Containers under the Video Player - 17.33.2 and up - @arichornlover
-    if (IS_ENABLED(kHideButtonContainers)) {
-        if ([description containsString:@"id.video.like.button"] ||
-            [description containsString:@"id.video.dislike.button"] ||
-            [description containsString:@"id.video.share.button"] ||
-            [description containsString:@"id.video.remix.button"] ||
-            [description containsString:@"id.ui.add_to.offline.button"]) {
-//          self.hidden = YES;
-        }
+    // -description builds a long string for every node, so only pay for it when the option is on.
+    // (This previously checked the misspelled key @"kRedSubscribeButton", so the option never applied.)
+    // The "Hide Button Containers" branch that used to live here had its body commented out and did nothing.
+    if (IS_ENABLED(kRedSubscribeButton) && [[self description] containsString:@"eml.compact_subscribe_button"]) {
+        color = [UIColor redColor];
     }
     %orig(color);
 }
@@ -1694,26 +1740,12 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %group gHideHomeTab
 %hook YTPivotBarView
 - (void)setRenderer:(YTIPivotBarRenderer *)renderer {
-    // Iterate over each renderer item
-    NSLog(@"bhackel: setting renderer");
-    NSUInteger indexToRemove = -1;
+    // Remove the home tab button (debug NSLog spam removed)
     NSMutableArray <YTIPivotBarSupportedRenderers *> *itemsArray = renderer.itemsArray;
-    NSLog(@"bhackel: starting loop");
-    for (NSUInteger i = 0; i < itemsArray.count; i++) {
-        NSLog(@"bhackel: iterating index %lu", (unsigned long)i);
-        YTIPivotBarSupportedRenderers *item = itemsArray[i];
-        // Check if this is the home tab button
-        NSLog(@"bhackel: checking identifier");
-        YTIPivotBarItemRenderer *pivotBarItemRenderer = item.pivotBarItemRenderer;
-        NSString *pivotIdentifier = pivotBarItemRenderer.pivotIdentifier;
-        if ([pivotIdentifier isEqualToString:@"FEwhat_to_watch"]) {
-            NSLog(@"bhackel: removing home tab button");
-            // Remove the home tab button
-            indexToRemove = i;
-            break;
-        }
-    }
-    if (indexToRemove != -1) {
+    NSUInteger indexToRemove = [itemsArray indexOfObjectPassingTest:^BOOL(YTIPivotBarSupportedRenderers *item, NSUInteger idx, BOOL *stop) {
+        return [item.pivotBarItemRenderer.pivotIdentifier isEqualToString:@"FEwhat_to_watch"];
+    }];
+    if (indexToRemove != NSNotFound) {
         [itemsArray removeObjectAtIndex:indexToRemove];
     }
     %orig;
@@ -1804,7 +1836,7 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %group gNoRelatedWatchNexts
 %hook YTWatchNextResultsViewController
 - (void)setVisibleSections:(NSInteger)arg1 {
-    if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad && UIInterfaceOrientationIsLandscape([UIApplication sharedApplication].statusBarOrientation)) {
+    if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad && UIInterfaceOrientationIsLandscape(currentInterfaceOrientation())) {
         // doesn't hide Videos under the Video Player if iPad is in Landscape mode to prevent conflicts
         return;
     } else {
@@ -1850,7 +1882,7 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %end
 %hook UIKBTree
 - (long long)nativeIdiom {
-    if ([UIApplication sharedApplication].statusBarOrientation == UIInterfaceOrientationPortrait) {
+    if (currentInterfaceOrientation() == UIInterfaceOrientationPortrait) {
         return NO;
     } else {
         return YES;
@@ -1859,7 +1891,7 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 %end
 %hook UIKBRenderer
 - (long long)assetIdiom {
-    if ([UIApplication sharedApplication].statusBarOrientation == UIInterfaceOrientationPortrait) {
+    if (currentInterfaceOrientation() == UIInterfaceOrientationPortrait) {
         return NO;
     } else {
         return YES;
@@ -2050,7 +2082,8 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
     [userDefaults setBool:ytNoModernUIEnabled ? ytNoModernUIEnabled : [userDefaults boolForKey:kRedProgressBar] forKey:kRedProgressBar];
 
     // Change the default value of some options
-    NSArray *allKeys = [[[NSUserDefaults standardUserDefaults] dictionaryRepresentation] allKeys];
+    // (NSSet: O(1) lookups instead of a linear scan of every key YouTube has stored, per check)
+    NSSet *allKeys = [NSSet setWithArray:[[[NSUserDefaults standardUserDefaults] dictionaryRepresentation] allKeys]];
     if (![allKeys containsObject:kHidePlayNextInQueue]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kHidePlayNextInQueue];
     }

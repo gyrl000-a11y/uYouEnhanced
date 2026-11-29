@@ -60,10 +60,12 @@
 #import <YouTubeHeader/YTWatchPullToFullController.h>
 #import <YouTubeHeader/YTWatchViewController.h>
 #import "uYouPlusThemes.h" // uYouPlus Themes
+#import "uYouPlusPrefs.h" // Cached preference reads
+#import "uYouPlusLiquidGlass.h" // Liquid Glass helpers (iOS 26+ UIGlassEffect)
 
 #define LOC(x) [tweakBundle localizedStringForKey:x value:nil table:nil]
-#define IS_ENABLED(k) [[NSUserDefaults standardUserDefaults] boolForKey:k]
-#define APP_THEME_IDX [[NSUserDefaults standardUserDefaults] integerForKey:@"appTheme"]
+#define IS_ENABLED(k) uYouPlusPrefBool(k)
+#define APP_THEME_IDX uYouPlusPrefInteger(@"appTheme")
 #define YT_BUNDLE_ID @"com.google.ios.youtube"
 #define YT_NAME @"YouTube"
 #define DEFAULT_RATE 1.0f // YTSpeed

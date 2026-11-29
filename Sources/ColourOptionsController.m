@@ -1,72 +1,63 @@
 #import "ColourOptionsController.h"
 #import "uYouPlus.h"
 
-@interface ColourOptionsController ()
-@end
-
+// Shared by ColourOptionsController (theme colour) and ColourOptionsController2 (tint colour),
+// which used to be two copies of the same file.
 @implementation ColourOptionsController
 
-- (void)loadView {
-    [super loadView];
-
-    self.title = @"Custom Theme Color";
-
-    UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithTitle:@"Close" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
-    UIBarButtonItem *saveButton = [[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStylePlain target:self action:@selector(save)];
-    self.navigationItem.rightBarButtonItems = @[closeButton, saveButton];
-
-    UIBarButtonItem *resetButton = [[UIBarButtonItem alloc] initWithTitle:@"Reset" style:UIBarButtonItemStylePlain target:self action:@selector(reset)];
-    self.navigationItem.leftBarButtonItem = resetButton;
-
-    self.supportsAlpha = NO;
-    NSData *colorData = [[NSUserDefaults standardUserDefaults] objectForKey:@"kCustomThemeColor"];
-    NSKeyedUnarchiver *unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:colorData error:nil];
-    [unarchiver setRequiresSecureCoding:NO];
-    UIColor *color = [unarchiver decodeObjectForKey:NSKeyedArchiveRootObjectKey];
-    self.selectedColor = color;
-
-    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
-        CGFloat scale = MIN(self.view.bounds.size.width / 768, self.view.bounds.size.height / 1024);
-        self.view.transform = CGAffineTransformMakeScale(scale, scale);
-    }
+- (NSString *)colourDefaultsKey {
+    return @"kCustomThemeColor";
 }
 
-- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
-    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    
-    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && UIInterfaceOrientationIsLandscape(self.interfaceOrientation)) {
-        CGFloat scale = MIN(size.width / 768, size.height / 1024);
-        [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-            self.view.transform = CGAffineTransformMakeScale(scale, scale);
-        } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-        }];
+- (NSString *)colourTitle {
+    return @"Custom Theme Color";
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+
+    self.title = [self colourTitle];
+    self.supportsAlpha = NO;
+
+    // System bar items get Liquid Glass automatically on iOS 26+; Save is the prominent (tinted glass) action.
+    UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
+    UIBarButtonItem *saveButton = [[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleProminent target:self action:@selector(save)];
+    self.navigationItem.rightBarButtonItems = @[closeButton, saveButton];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Reset" style:UIBarButtonItemStylePlain target:self action:@selector(reset)];
+
+    NSData *colorData = [[NSUserDefaults standardUserDefaults] objectForKey:[self colourDefaultsKey]];
+    if (colorData) {
+        NSKeyedUnarchiver *unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:colorData error:nil];
+        unarchiver.requiresSecureCoding = NO;
+        UIColor *color = [unarchiver decodeObjectForKey:NSKeyedArchiveRootObjectKey];
+        if ([color isKindOfClass:[UIColor class]]) self.selectedColor = color;
     }
+
+    // Presented as a resizable sheet (was full screen plus a manual iPad scale transform).
+    UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
+    sheet.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+    sheet.prefersGrabberVisible = YES;
 }
 
 @end
 
-@implementation ColourOptionsController(Privates)
+@implementation ColourOptionsController (Privates)
 
 - (void)close {
     [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)save {
-    NSData *colorData = [NSKeyedArchiver archivedDataWithRootObject:self.selectedColor requiringSecureCoding:nil error:nil];
-    [[NSUserDefaults standardUserDefaults] setObject:colorData forKey:@"kCustomThemeColor"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    NSData *colorData = [NSKeyedArchiver archivedDataWithRootObject:self.selectedColor requiringSecureCoding:NO error:nil];
+    [[NSUserDefaults standardUserDefaults] setObject:colorData forKey:[self colourDefaultsKey]];
 
     UIAlertController *alertSaved = [UIAlertController alertControllerWithTitle:@"Color Saved" message:nil preferredStyle:UIAlertControllerStyleAlert];
-
-    [alertSaved addAction:[UIAlertAction actionWithTitle:@"Okay" style:UIAlertActionStyleCancel handler:^(UIAlertAction * _Nonnull action) {
-    }]];
-
+    [alertSaved addAction:[UIAlertAction actionWithTitle:@"Okay" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alertSaved animated:YES completion:nil];
 }
 
 - (void)reset {
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"kCustomThemeColor"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:[self colourDefaultsKey]];
 }
 
 @end

@@ -300,7 +300,7 @@ And thanks to the developers qnblackcat, PoomSmart & other  allowing me to expan
 ## Download
 
 - The latest version of **uYouEnhanced** can be found under [Releases](https://github.com/arichornlover/uYouEnhanced/releases/latest).
-- **Compatibility:** Requires iOS/iPadOS 16.0 or later.
+- **Compatibility:** Requires iOS/iPadOS 27.0 or later (built against the iOS 27 SDK; the optional Liquid Glass UI uses the iOS 26+ UIGlassEffect material).
 - For AltStore user: 
 
   - My official AltStore repo (uYouEnhanced - **iOS 16+**): https://therealfoxster.github.io/altsource-viewer/view/?source=https://raw.githubusercontent.com/arichornlover/arichornlover.github.io/main/apps.json

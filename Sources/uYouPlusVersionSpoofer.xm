@@ -137,7 +137,7 @@ static VersionMapping versionMappings[] = {
 };
 
 static int appVersionSpoofer() {
-    return [[NSUserDefaults standardUserDefaults] integerForKey:@"versionSpoofer"];
+    return (int)uYouPlusPrefInteger(@"versionSpoofer");
 }
 
 static BOOL isVersionSpooferEnabled() {
