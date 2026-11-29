@@ -41,6 +41,13 @@ static void replaceTab(YTIGuideResponse *response) {
     %orig;
 }
 %end
+// YouTube 21.x: the coordinator is now YTAppGuideServiceCoordinatorImpl (replaceTab is a no-op on a second pass)
+%hook YTAppGuideServiceCoordinatorImpl
+- (void)handleResponse:(YTIGuideResponse *)response error:(id)error completion:(id)completion {
+    replaceTab(response);
+    %orig;
+}
+%end
 %end
 
 %ctor {

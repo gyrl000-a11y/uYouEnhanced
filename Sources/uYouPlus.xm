@@ -1849,7 +1849,8 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 
 // Hide Videos when in Fullscreen - @arichornlover
 %group gNoVideosInFullscreen
-%hook YTFullScreenEngagementOverlayView
+// YouTube 21.x renamed YTFullScreen* to YTFullscreen* (the old names no longer exist)
+%hook YTFullscreenEngagementOverlayView
 - (void)setRelatedVideosView:(id)view {
 }
 - (void)updateRelatedVideosViewSafeAreaInsets {
@@ -1859,7 +1860,7 @@ static NSMutableArray <YTIItemSectionRenderer *> *filteredArray(NSArray <YTIItem
 }
 %end
 
-%hook YTFullScreenEngagementOverlayController
+%hook YTFullscreenEngagementOverlayController
 - (void)setRelatedVideosVisible:(BOOL)visible {
 }
 - (BOOL)relatedVideosPeekingEnabled {
